@@ -1301,16 +1301,26 @@ export class ToIrListener implements QuintListener {
 
   private loc(ctx: ParserRuleContext): Loc {
     if (ctx.stop) {
-      // Try to use index. If not available, use column instead.
-      // This is what works best with the information provided by the parser
-      const endCol =
-        ctx.stop.stopIndex !== 0
-          ? ctx.start.charPositionInLine + (ctx.stop.stopIndex - ctx.start.startIndex)
-          : ctx.stop.charPositionInLine
+      // ANTLR reports the position of the first character of the last token.
+      let endLine = ctx.stop.line - 1
+      let endCol = ctx.stop.charPositionInLine
+      const width = ctx.stop.stopIndex - ctx.stop.startIndex
+      if (ctx.stop.startIndex >= 0 && width >= 0) {
+        // Single-character tokens cannot span lines in this grammar.
+        const lines = width > 0 ? ctx.stop.text?.split('\n') : undefined
+        if (lines && lines.length > 1) {
+          endLine += lines.length - 1
+          // ANTLR uses code-point offsets. The end is inclusive, so a trailing newline
+          // is represented by column -1 of the following line, as for EOF diagnostics.
+          endCol = [...lines[lines.length - 1]].length - 1
+        } else {
+          endCol += width
+        }
+      }
       return {
         source: this.sourceLocation,
         start: { line: ctx.start.line - 1, col: ctx.start.charPositionInLine, index: ctx.start.startIndex },
-        end: { line: ctx.stop.line - 1, col: endCol, index: ctx.stop.stopIndex },
+        end: { line: endLine, col: endCol, index: ctx.stop.stopIndex },
       }
     } else {
       return {

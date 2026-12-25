@@ -99,6 +99,72 @@ describe('parsing', () => {
     assert.deepEqual(result.modules[0], module)
   })
 
+  describe('source map end positions', () => {
+    for (const newline of ['\n', '\r\n']) {
+      const label = newline === '\n' ? 'LF' : 'CRLF'
+
+      it(`locates a multi-line module and call with ${label}`, () => {
+        const code = ['module A {', '  val c = undefinedOp(', '    1', '  )', '}'].join(newline)
+        const { modules, sourceMap, errors } = parsePhase1fromText(newIdGenerator(), code, defaultSourceName)
+        assert.deepEqual(errors, [])
+        const module = modules[0]
+        const decl = module.declarations[0]
+        if (decl.kind !== 'def') {
+          assert.fail('expected an operator definition')
+          return
+        }
+        assert.deepEqual(sourceMap.get(module.id)?.end, { line: 4, col: 0, index: code.length - 1 })
+        assert.deepEqual(sourceMap.get(decl.expr.id), {
+          source: defaultSourceName,
+          start: { line: 1, col: 10, index: code.indexOf('undefinedOp') },
+          end: { line: 3, col: 2, index: code.indexOf(')') },
+        })
+      })
+
+      it(`locates a string whose final token spans lines with ${label}`, () => {
+        const code = ['module A {', '  val c = "foo', 'bar"', '}'].join(newline)
+        const { modules, sourceMap, errors } = parsePhase1fromText(newIdGenerator(), code, defaultSourceName)
+        assert.deepEqual(errors, [])
+        const decl = modules[0].declarations[0]
+        if (decl.kind !== 'def') {
+          assert.fail('expected an operator definition')
+          return
+        }
+        assert.deepEqual(sourceMap.get(decl.expr.id), {
+          source: defaultSourceName,
+          start: { line: 1, col: 10, index: code.indexOf('"') },
+          end: { line: 2, col: 3, index: code.lastIndexOf('"') },
+        })
+      })
+
+      it(`locates a recovered module ending with a doc comment and ${label}`, () => {
+        const code = ['module A {', '  val c = 1', '  /// tail', ''].join(newline)
+        const { modules, sourceMap, errors } = parsePhase1fromText(newIdGenerator(), code, defaultSourceName)
+        assert.lengthOf(errors, 1)
+        assert.lengthOf(modules, 1)
+        assert.deepEqual(sourceMap.get(modules[0].id)?.end, { line: 3, col: -1, index: code.length - 1 })
+      })
+    }
+
+    it('preserves inclusive end positions on a single line', () => {
+      const code = 'module A { val c = undefinedOp(123) }'
+      const { modules, sourceMap, errors } = parsePhase1fromText(newIdGenerator(), code, defaultSourceName)
+      assert.deepEqual(errors, [])
+      const module = modules[0]
+      const decl = module.declarations[0]
+      if (decl.kind !== 'def') {
+        assert.fail('expected an operator definition')
+        return
+      }
+      assert.deepEqual(sourceMap.get(module.id)?.end, { line: 0, col: code.length - 1, index: code.length - 1 })
+      assert.deepEqual(sourceMap.get(decl.expr.id)?.end, {
+        line: 0,
+        col: code.indexOf(')'),
+        index: code.indexOf(')'),
+      })
+    })
+  })
+
   // Regression test for https://github.com/quint-co/quint/issues/2013
   it('parses a doc comment immediately before the closing brace of a module', () => {
     const code = `module test {

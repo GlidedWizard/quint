@@ -1,6 +1,6 @@
 import { describe, it } from 'mocha'
 import { assert } from 'chai'
-import { Loc, QuintError } from '@informalsystems/quint'
+import { Loc, QuintError, newIdGenerator } from '@informalsystems/quint'
 import {
   assembleDiagnostic,
   diagnosticsFromErrors,
@@ -11,6 +11,44 @@ import {
 } from '../src/reporting'
 import { Position } from 'vscode-languageserver'
 import { parseOrThrow } from './util'
+import { URI } from 'vscode-uri'
+import { parseDocument } from '../src/parsing'
+import { getDocumentSymbols } from '../src/documentSymbols'
+
+describe('multi-line source ranges', () => {
+  for (const newline of ['\n', '\r\n']) {
+    const label = newline === '\n' ? 'LF' : 'CRLF'
+
+    it(`reports valid symbol and diagnostic ranges with ${label}`, () => {
+      const source = ['module A {', '  val c = undefinedOp(', '    1', '  )', '}'].join(newline)
+      const parsed = parseDocument(newIdGenerator(), URI.file('/fixture.qnt'), source)
+      const symbols = getDocumentSymbols(parsed.modules, parsed.sourceMap)
+      assert.lengthOf(symbols, 1)
+      assert.equal(symbols[0].name, 'A')
+      assert.deepEqual(symbols[0].range, {
+        start: { line: 0, character: 0 },
+        end: { line: 4, character: 1 },
+      })
+
+      const diagnostics = [...diagnosticsFromErrors(parsed.errors, parsed.sourceMap).values()].flat()
+      assert.lengthOf(diagnostics, 1)
+      assert.equal(diagnostics[0].message, "Name 'undefinedOp' not found")
+      assert.deepEqual(diagnostics[0].range, {
+        start: { line: 1, character: 10 },
+        end: { line: 3, character: 3 },
+      })
+    })
+
+    it(`ends a recovered module's symbol after a trailing doc comment with ${label}`, () => {
+      const source = ['module A {', '  val c = 1', '  /// tail', ''].join(newline)
+      const parsed = parseDocument(newIdGenerator(), URI.file('/fixture.qnt'), source)
+      const symbols = getDocumentSymbols(parsed.modules, parsed.sourceMap)
+      assert.lengthOf(symbols, 1)
+      assert.equal(symbols[0].name, 'A')
+      assert.deepEqual(symbols[0].range.end, { line: 3, character: 0 })
+    })
+  }
+})
 
 describe('diagnosticsFromErrorMap', () => {
   const errors: QuintError[] = [{ code: 'QNT000', message: 'Message', reference: 1n, data: {} }]
